@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bottle Flip 3D – Simple Web Version</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #111;
+      font-family: system-ui, sans-serif;
+      color: #fff;
+    }
+
+    #gameCanvas {
+      display: block;
+      background: linear-gradient(#222, #111);
+    }
+
+    #ui {
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      font-size: 14px;
+      pointer-events: none;
+    }
+
+    .btn {
+      pointer-events: auto;
+      padding: 6px 12px;
+      border-radius: 4px;
+      background: #3498db;
+      border: none;
+      color: #fff;
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+      background: #2980b9;
+    }
+
+    #message {
+      min-width: 120px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <div id="ui">
+    <button id="jumpBtn" class="btn">Flip (Click / Space)</button>
+    <div id="message"></div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const jumpBtn = document.getElementById("jumpBtn");
+    const messageEl = document.getElementById("message");
+
+    // Resize canvas to fill screen
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // Game state
+    let lastTime = 0;
+    const GRAVITY = 2000;       // pixels/s^2
+    const GROUND_Y = () => canvas.height * 0.75;
+
+    const bottle = {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      width: 30,
+      height: 80,
+      angle: 0,
+      angularVel: 0,
+      onGround: true,
+      flying: false
+    };
+
+    // Simple “track” of platforms along x
+    let platforms = [];
+    let cameraX = 0;
+    let levelIndex = 0;
+    let gameOver = false;
+
+    function createLevel() {
+      platforms = [];
+      const baseY = GROUND_Y();
+      let x = 0;
+
+      // Start platform
+      platforms.push({
+        x: x,
+        y: baseY,
+        width: 180,
+        height: 20
+      });
+
+      // A few more platforms with gaps & height variation
+      for (let i = 0; i < 8; i++) {
+        const gap = 140 + Math.random() * 80;
+        x += 180 + gap;
+        const yOffset = (Math.random() - 0.5) * 80;
+        platforms.push({
+          x,
+          y: baseY + yOffset,
+          width: 160,
+          height: 20
+        });
+      }
+
+      // Place bottle on first platform
+      bottle.x = platforms[0].x + platforms[0].width * 0.3;
+      bottle.y = platforms[0].y - bottle.height / 2;
+      bottle.vx = 0;
+      bottle.vy = 0;
+      bottle.angle = 0;
+      bottle.angularVel = 0;
+      bottle.onGround = true;
+      bottle.flying = false;
+
+      cameraX = bottle.x - canvas.width * 0.25;
+      levelIndex = 0;
+      gameOver = false;
+      messageEl.textContent = "Reach the last platform!";
+    }
+
+    function resetLevel() {
+      messageEl.textContent = "You fell! Restarting...";
+      createLevel();
+    }
+
+    function jump() {
+      if (!bottle.onGround || gameOver) return;
+
+      // Initial jump velocity & spin
+      bottle.onGround = false;
+      bottle.flying = true;
+      bottle.vy = -900;           // up
+      bottle.vx = 550;            // forward
+      bottle.angularVel = 6;      // radians/s
+
+      messageEl.textContent = "";
+    }
+
+    function update(dt) {
+      if (gameOver) return;
+
+      // Gravity
+      if (!bottle.onGround) {
+        bottle.vy += GRAVITY * dt;
+      }
+
+      // Integrate position
+      bottle.x += bottle.vx * dt;
+      bottle.y += bottle.vy * dt;
+      bottle.angle += bottle.angularVel * dt;
+
+      // Camera follows bottle
+      cameraX = bottle.x - canvas.width * 0.3;
+
+      // Collision with platforms
+      const bottleBottom = bottle.y + bottle.height / 2;
+      const prevY = bottle.y - bottle.vy * dt; // approx previous y
+
+      let landed = false;
+      for (let i = 0; i < platforms.length; i++) {
+        const p = platforms[i];
+
+        const left = p.x;
+        const right = p.x + p.width;
+        const top = p.y;
+
+        const wasAbove = prevY + bottle.height / 2 <= top;
+        const isFalling = bottle.vy >= 0;
+
+        if (
+          isFalling &&
+          wasAbove &&
+          bottleBottom >= top &&
+          bottle.x >= left &&
+          bottle.x <= right
+        ) {
+          // Land on platform
+          landed = true;
+          bottle.onGround = true;
+          bottle.flying = false;
+          bottle.vx = 0;
+          bottle.vy = 0;
+          bottle.angularVel = 0;
+
+          // Snap bottle to platform top
+          bottle.y = top - bottle.height / 2;
+
+          // Check if upright enough (successful flip)
+          let angleNorm = bottle.angle % (Math.PI * 2);
+          if (angleNorm < 0) angleNorm += Math.PI * 2;
+          const upright = Math.abs(angleNorm - 2 * Math.PI) < 0.4 || Math.abs(angleNorm) < 0.4;
+
+          if (!upright) {
+            // Landed but not upright = fail
+            gameOver = true;
+            messageEl.textContent = "Bad landing! Click to retry.";
+          } else {
+            levelIndex = i;
+            if (i === platforms.length - 1) {
+              gameOver = true;
+              messageEl.textContent = "You win! Click to play again.";
+            } else {
+              messageEl.textContent = "Nice! Flip to the next platform.";
+            }
+          }
+
+          break;
+        }
+      }
+
+      // Fell below visible area = fail
+      if (!landed && bottle.y - bottle.height > canvas.height + 100) {
+        gameOver = true;
+        messageEl.textContent = "You fell! Click to retry.";
+      }
+    }
+
+    function drawBottle() {
+      ctx.save();
+      ctx.translate(bottle.x - cameraX, bottle.y);
+      ctx.rotate(bottle.angle);
+
+      // Bottle body
+      ctx.fillStyle = "#f5f5f5";
+      ctx.fillRect(
+        -bottle.width / 2,
+        -bottle.height / 2,
+        bottle.width,
+        bottle.height
+      );
+
+      // Neck
+      ctx.fillStyle = "#e0e0e0";
+      ctx.fillRect(-bottle.width * 0.25, -bottle.height / 2 - 12, bottle.width * 0.5, 12);
+
+      // Cap
+      ctx.fillStyle = "#3498db";
+      ctx.fillRect(-bottle.width * 0.3, -bottle.height / 2 - 16, bottle.width * 0.6, 6);
+
+      // Decorative water level
+      ctx.fillStyle = "rgba(52, 152, 219, 0.6)";
+      const waterHeight = bottle.height * 0.6;
+      ctx.fillRect(
+        -bottle.width / 2 + 2,
+        bottle.height / 2 - waterHeight,
+        bottle.width - 4,
+        waterHeight - 4
+      );
+
+      ctx.restore();
+    }
+
+    function drawPlatforms() {
+      for (const p of platforms) {
+        const screenX = p.x - cameraX;
+        const screenY = p.y;
+
+        if (screenX + p.width < -200 || screenX > canvas.width + 200) continue;
+
+        // Platform base
+        const grd = ctx.createLinearGradient(
+          screenX, screenY - p.height,
+          screenX, screenY + p.height
+        );
+        grd.addColorStop(0, "#444");
+        grd.addColorStop(1, "#222");
+        ctx.fillStyle = grd;
+        ctx.fillRect(screenX, screenY, p.width, p.height);
+
+        // Top highlight
+        ctx.fillStyle = "#777";
+        ctx.fillRect(screenX, screenY, p.width, 4);
+      }
+    }
+
+    function drawBackground() {
+      // simple parallax blocks
+      ctx.save();
+      ctx.globalAlpha = 0.3;
+      const baseY = GROUND_Y() + 80;
+      for (let i = -2; i < 20; i++) {
+        const x = i * 240 - (cameraX * 0.3 % 240);
+        const h = 80 + (i % 4) * 40;
+        ctx.fillStyle = i % 2 === 0 ? "#1b2838" : "#101821";
+        ctx.fillRect(x, baseY - h, 160, h);
+      }
+      ctx.restore();
+    }
+
+    function loop(timestamp) {
+      const dt = (timestamp - lastTime) / 1000 || 0;
+      lastTime = timestamp;
+
+      update(dt);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawBackground();
+      drawPlatforms();
+      drawBottle();
+
+      requestAnimationFrame(loop);
+    }
+
+    // Input
+    jumpBtn.addEventListener("click", () => {
+      if (gameOver) {
+        createLevel();
+      } else {
+        jump();
+      }
+    });
+
+    canvas.addEventListener("click", () => {
+      if (gameOver) {
+        createLevel();
+      } else {
+        jump();
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (gameOver) {
+          createLevel();
+        } else {
+          jump();
+        }
+      }
+    });
+
+    // Start
+    createLevel();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
